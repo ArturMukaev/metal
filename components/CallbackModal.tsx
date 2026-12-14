@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import Link from "next/link";
@@ -8,6 +8,7 @@ import { zodResolver } from "@/lib/utils/zodResolver";
 import { Modal } from "./ui/Modal";
 import { PhoneInput } from "./ui/PhoneInput";
 import { StatusPopup } from "./ui/StatusPopup";
+import { Honeypot } from "./ui/Honeypot";
 import { Loader2, Phone } from "lucide-react";
 
 const callbackSchema = z.object({
@@ -48,6 +49,12 @@ export function CallbackModal({ isOpen, onClose }: CallbackModalProps) {
   });
 
   const phoneValue = watch("phone") || "";
+  const honeypotRef = useRef<HTMLInputElement>(null);
+  const formStartedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (isOpen) formStartedAtRef.current = Date.now();
+  }, [isOpen]);
 
   const onSubmit = async (data: CallbackFormData) => {
     setIsSubmitting(true);
@@ -62,6 +69,8 @@ export function CallbackModal({ isOpen, onClose }: CallbackModalProps) {
           phone: data.phone,
           message: "Запрос обратного звонка",
           source: "callback",
+          site_url: honeypotRef.current?.value || "",
+          form_started_at: formStartedAtRef.current,
         }),
       });
 
@@ -118,7 +127,11 @@ export function CallbackModal({ isOpen, onClose }: CallbackModalProps) {
             </div>
           </div>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          <form
+            onSubmit={handleSubmit(onSubmit)}
+            className="relative space-y-4"
+          >
+            <Honeypot ref={honeypotRef} />
             <div>
               <label
                 htmlFor="callback-name"

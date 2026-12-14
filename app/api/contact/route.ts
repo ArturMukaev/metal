@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { checkSpam } from "@/lib/utils/spamFilter";
 
 // Configure API route to accept larger body sizes for file uploads
 export const runtime = "nodejs";
@@ -31,6 +32,9 @@ export async function POST(request: NextRequest) {
       source: "website" | "callback";
       files?: File[];
     };
+    // Антиспам: скрытое поле-ловушка и время открытия формы (мс, timestamp)
+    let honeypot: string | undefined;
+    let startedAt: number | undefined;
 
     if (contentType.includes("application/json")) {
       const json = await request.json();
@@ -55,6 +59,8 @@ export async function POST(request: NextRequest) {
             : "website",
         files: [],
       };
+      honeypot = typeof json.site_url === "string" ? json.site_url : undefined;
+      startedAt = Number(json.form_started_at) || undefined;
     } else {
       const formData = await request.formData();
 
@@ -70,10 +76,46 @@ export async function POST(request: NextRequest) {
           .getAll("files")
           .filter(f => f instanceof File) as File[],
       };
+      honeypot = formData.get("site_url")?.toString();
+      startedAt = Number(formData.get("form_started_at")) || undefined;
     }
 
     // Validate with zod
     const validatedData = contactSchema.parse(data);
+
+    const spam = checkSpam({
+      ...validatedData,
+      honeypot,
+      fillTimeMs: startedAt ? Date.now() - startedAt : undefined,
+    });
+
+    if (spam.isSpam) {
+      console.warn("Spam submission blocked:", spam.reasons.join(", "), {
+        name: validatedData.name,
+        phone: validatedData.phone,
+        email: validatedData.email,
+      });
+
+      // Если задан отдельный чат для спама — отправляем туда, чтобы можно
+      // было проверить ложные срабатывания. Иначе просто отбрасываем.
+      const spamChatId = process.env.TELEGRAM_SPAM_CHAT_ID;
+      if (spamChatId) {
+        try {
+          const text =
+            `🚫 <b>Спам (${escapeHtml(spam.reasons.join(", "))})</b>\n\n` +
+            formatTelegramMessage(validatedData);
+          await sendToTelegram(text, [], spamChatId);
+        } catch (telegramError) {
+          console.error("Telegram spam-chat send error:", telegramError);
+        }
+      }
+
+      // Боту отвечаем успехом, чтобы он не подбирал обход фильтра
+      return NextResponse.json(
+        { success: true, message: "Заявка успешно отправлена" },
+        { status: 200 }
+      );
+    }
 
     // Отправляем в Telegram
     try {
@@ -113,7 +155,7 @@ function formatTelegramMessage(data: z.infer<typeof contactSchema>) {
   const parts = [
     "🔔 <b>Новая заявка с сайта!</b>",
     "",
-    `👤 <b>Имя:</b> ${data.name || "Не указано"}`,
+    `👤 <b>Имя:</b> ${escapeHtml(data.name || "Не указано")}`,
   ];
 
   if (data.phone) {
@@ -121,10 +163,14 @@ function formatTelegramMessage(data: z.infer<typeof contactSchema>) {
   }
 
   if (data.email) {
-    parts.push(`📧 <b>Email:</b> ${data.email}`);
+    parts.push(`📧 <b>Email:</b> ${escapeHtml(data.email)}`);
   }
 
-  parts.push("", `💬 <b>Сообщение:</b>`, data.message ?? "Не указано");
+  parts.push(
+    "",
+    `💬 <b>Сообщение:</b>`,
+    escapeHtml(data.message ?? "Не указано")
+  );
 
   if (data.files && data.files.length > 0) {
     parts.push("", `📎 <b>Файлы:</b> ${data.files.length} шт.`);
@@ -135,9 +181,19 @@ function formatTelegramMessage(data: z.infer<typeof contactSchema>) {
   return parts.join("\n");
 }
 
-async function sendToTelegram(message: string, files: File[]) {
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+async function sendToTelegram(
+  message: string,
+  files: File[],
+  chatId: string | undefined = process.env.TELEGRAM_CHAT_ID
+) {
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
 
   if (!botToken || !chatId) {
     console.warn("Telegram credentials not configured");

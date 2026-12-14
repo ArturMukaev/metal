@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import Link from "next/link";
@@ -19,6 +19,7 @@ import {
 import { PhoneInput } from "./ui/PhoneInput";
 import { EmailInput } from "./ui/EmailInput";
 import { StatusPopup } from "./ui/StatusPopup";
+import { Honeypot } from "./ui/Honeypot";
 
 const contactSchema = z.object({
   name: z.string().optional(),
@@ -47,6 +48,12 @@ export function ContactForm() {
   const [showPopup, setShowPopup] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string>("");
+  const honeypotRef = useRef<HTMLInputElement>(null);
+  const formStartedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    formStartedAtRef.current = Date.now();
+  }, []);
 
   const {
     register,
@@ -162,6 +169,8 @@ export function ContactForm() {
       formData.append("phone", data.phone);
       formData.append("email", data.email || "");
       formData.append("message", data.message || "");
+      formData.append("site_url", honeypotRef.current?.value || "");
+      formData.append("form_started_at", String(formStartedAtRef.current));
 
       selectedFiles.forEach(file => {
         formData.append(`files`, file);
@@ -178,6 +187,7 @@ export function ContactForm() {
         reset();
         setSelectedFiles([]);
         setFileError("");
+        formStartedAtRef.current = Date.now();
         setTimeout(() => {
           setShowPopup(false);
           setSubmitStatus("idle");
@@ -204,7 +214,8 @@ export function ContactForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+    <form onSubmit={handleSubmit(onSubmit)} className="relative space-y-6">
+      <Honeypot ref={honeypotRef} />
       <div>
         <label
           htmlFor="name"

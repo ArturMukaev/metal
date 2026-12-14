@@ -1,6 +1,8 @@
 
 TELEGRAM_BOT_TOKEN="8378744564:AAHDO7ohYJhb360qZuccZSt21UWzBn38nPg"
 TELEGRAM_CHAT_ID="-1003203822672"
+# Необязательно: чат, куда уходят заявки, распознанные как спам (для проверки)
+TELEGRAM_SPAM_CHAT_ID=""
 TELEGRAM_ADMIN_USERNAMES="@DDDpS,arty_m7"
 
 # Next.js
